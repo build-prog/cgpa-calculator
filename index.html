@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CGPA Calculator</title>
+<meta name="description" content="Add your semester result sheets as PDFs or photos and get each semester's GPA and your overall CGPA. Runs in your browser; nothing is uploaded.">
+<meta name="theme-color" content="#F7F4EE">
+<meta property="og:title" content="CGPA Calculator">
+<meta property="og:description" content="Add your result sheets and get every semester's GPA and your CGPA. Runs in your browser.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23F7F4EE'/%3E%3Crect x='0.5' y='0.5' width='31' height='31' rx='6.5' fill='none' stroke='%231F1B16' stroke-opacity='0.2'/%3E%3Ccircle cx='16' cy='9.5' r='2.1' fill='%23B4430F'/%3E%3Crect x='8' y='14.8' width='16' height='2.4' rx='1.2' fill='%23B4430F'/%3E%3Ccircle cx='16' cy='22.5' r='2.1' fill='%23B4430F'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&family=IBM+Plex+Serif:wght@500&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<style>
+html { color-scheme: light; }
+body { margin: 0; }
+/* Layout: result panel (CGPA + semester trend) beside the upload card on wide screens, stacked on phones; one editable table per semester below. */
+:root {
+  --bg: #F7F4EE;
+  --surface: #FDFBF7;
+  --field: #F1ECE2;
+  --ink: #1F1B16;
+  --soft: #4E463B;
+  --muted: #6F6557;
+  --line: #E3DACB;
+  --grid: rgba(31, 27, 22, 0.07);
+  --rule: rgba(31, 27, 22, 0.55);
+  --ghost: rgba(31, 27, 22, 0.16);
+  --accent: #B4430F;
+  --accent-soft: #F6E4D9;
+  --accent-wash: rgba(180, 67, 15, 0.07);
+  --warn: #8A5A00;
+  --bad: #A01B12;
+  --good: #1F6B45;
+  --btn-bg: #B4430F;
+  --btn-ink: #FFFFFF;
+  --btn-bg-hover: #9C3A0D;
+  --font-display: "IBM Plex Serif", Georgia, "Times New Roman", serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14120F; --surface: #1B1815; --field: #221E19; --ink: #EDE6DA; --soft: #C7BDAE; --muted: #A29786;
+    --line: #2F2923; --grid: rgba(237, 230, 218, 0.08); --rule: rgba(237, 230, 218, 0.5);
+    --ghost: rgba(237, 230, 218, 0.18);
+    --accent: #FF9A6B; --accent-soft: #34231A; --accent-wash: rgba(255, 154, 107, 0.09);
+    --warn: #E0B15E; --bad: #FF8F84; --good: #6FD3A4;
+    --btn-bg: #EDE6DA; --btn-ink: #1B1815; --btn-bg-hover: #D9D1C2; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14120F; --surface: #1B1815; --field: #221E19; --ink: #EDE6DA; --soft: #C7BDAE; --muted: #A29786;
+  --line: #2F2923; --grid: rgba(237, 230, 218, 0.08); --rule: rgba(237, 230, 218, 0.5);
+  --ghost: rgba(237, 230, 218, 0.18);
+  --accent: #FF9A6B; --accent-soft: #34231A; --accent-wash: rgba(255, 154, 107, 0.09);
+  --warn: #E0B15E; --bad: #FF8F84; --good: #6FD3A4;
+  --btn-bg: #EDE6DA; --btn-ink: #1B1815; --btn-bg-hover: #D9D1C2; color-scheme: dark;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--font-body); font-size: 15px; line-height: 1.5;
+  padding-block: 32px 64px;
+  padding-left: max(20px, env(safe-area-inset-left, 0px));
+  padding-right: max(20px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+button, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+header, .top > .card, #semesters { animation: rise 420ms var(--ease) both; }
+.top > .card:nth-child(2) { animation-delay: 60ms; }
+#semesters { animation-delay: 120ms; }
+@media (prefers-reduced-motion: reduce) { header, .top > .card, #semesters { animation: none; } }
+
+h1 { font-family: var(--font-display); font-weight: 500; font-size: clamp(30px, 3.4vw, 36px); line-height: 1.15; letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+.lede { margin: 8px 0 0; color: var(--soft); max-width: 62ch; font-size: 15px; line-height: 22px; }
+.lbl { font-size: 12px; font-weight: 500; letter-spacing: 0.01em; color: var(--muted); }
+
+.top { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "upload" "result"; }
+@media (min-width: 860px) {
+  .top { grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); grid-template-areas: "result upload"; align-items: start; }
+}
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; min-width: 0; }
+#result { grid-area: result; display: flex; flex-direction: column; gap: 20px; }
+#upload { grid-area: upload; display: flex; flex-direction: column; gap: 16px; }
+@media (max-width: 560px) { .card { padding: 20px; } }
+
+/* Result */
+.res-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.total { margin-top: 4px; }
+.figure { display: flex; flex-direction: column; width: max-content; max-width: 100%; }
+.figure:has(.big.empty) .double { visibility: hidden; }
+.double { height: 4px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.total .double { margin-bottom: 16px; }
+.big { font-family: var(--font-data); font-weight: 500; font-size: clamp(56px, 7.5vw, 84px); line-height: 0.95; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--accent); margin: 0; }
+.big.empty { color: var(--ghost); }
+.work { font-family: var(--font-data); font-size: 13px; color: var(--muted); margin: 12px 0 0; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 16px 24px; margin: 0; }
+.facts div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.facts dt { font-size: 12px; font-weight: 500; letter-spacing: 0.01em; color: var(--muted); }
+.facts dd { margin: 0; font-family: var(--font-data); font-size: 19px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.chart { border-top: 1px solid var(--line); padding-top: 16px; }
+.chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.chart-title { font-size: 12px; font-weight: 500; letter-spacing: 0.01em; color: var(--muted); }
+.chart svg { display: block; width: 100%; height: auto; max-width: 100%; }
+.chart .legend { display: flex; gap: 16px; flex-wrap: wrap; font-family: var(--font-data); font-size: 12px; color: var(--muted); }
+.chart .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart .legend i { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--accent); }
+.chart .legend span.ref i { border-top: 1.5px dashed var(--muted); }
+.ch-axis { stroke: var(--grid); stroke-width: 1; fill: none; }
+.ch-area { fill: var(--accent-wash); stroke: none; }
+.ch-line { stroke: var(--accent); stroke-width: 2; fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.ch-ref { stroke: var(--muted); stroke-width: 1.25; stroke-dasharray: 4 4; fill: none; opacity: 0.7; }
+.ch-dot { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+.ch-dot.on { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.ch-t { fill: var(--muted); font-family: var(--font-data); font-size: 11px; }
+.ch-v { fill: var(--muted); font-family: var(--font-data); font-size: 11px; }
+.ch-v.on { fill: var(--ink); font-weight: 500; }
+
+/* Upload */
+.drop { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 20px; border: 1px dashed var(--line); border-radius: 10px; background: var(--field); cursor: pointer; transition: border-color 140ms var(--ease), background-color 140ms var(--ease); }
+.drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); background: var(--accent-soft); }
+.drop .ico { color: var(--muted); margin-bottom: 8px; display: block; }
+.drop strong { font-family: var(--font-display); font-size: 19px; font-weight: 500; line-height: 1.3; }
+.drop span { color: var(--muted); font-size: 14px; line-height: 20px; }
+.privacy { margin: 0; font-size: 13px; line-height: 20px; color: var(--muted); }
+.files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.files li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; font-size: 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.files .fn { overflow-wrap: anywhere; font-weight: 500; }
+.files .st { font-family: var(--font-data); font-size: 12px; color: var(--muted); }
+.files .note { grid-column: 1 / -1; font-size: 13px; line-height: 20px; color: var(--muted); }
+.files li.ok .st { color: var(--good); }
+.files li.err .st { color: var(--bad); }
+.spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; vertical-align: -2px; margin-right: 6px; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+details.scale { font-size: 13px; color: var(--muted); }
+details.scale summary { cursor: pointer; }
+details.scale summary:hover { color: var(--ink); }
+details.scale p { margin: 8px 0 0; font-family: var(--font-data); font-size: 13px; color: var(--soft); }
+
+/* Buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font-weight: 500; font-size: 14px; line-height: 1; transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease), transform 120ms var(--ease); }
+.btn svg { width: 16px; height: 16px; }
+.btn:hover { background: var(--field); }
+.btn:active { transform: scale(0.98); }
+.btn.primary { background: var(--btn-bg); color: var(--btn-ink); border-color: var(--btn-bg); }
+.btn.primary:hover { background: var(--btn-bg-hover); border-color: var(--btn-bg-hover); }
+.btn.quiet { border-color: transparent; background: transparent; color: var(--muted); }
+.btn.quiet:hover { color: var(--bad); background: transparent; }
+.icon-btn { width: 32px; height: 32px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; transition: color 140ms var(--ease), background-color 140ms var(--ease); }
+.icon-btn svg { width: 16px; height: 16px; }
+.icon-btn:hover { color: var(--bad); background: var(--field); }
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* Semesters */
+#semesters { display: flex; flex-direction: column; gap: 24px; }
+.sem { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; min-width: 0; overflow: hidden; }
+.sem-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px 24px; flex-wrap: wrap; padding: 20px 20px 16px; }
+.sem-name { font-family: var(--font-display); font-size: 21px; font-weight: 500; display: inline-flex; align-items: baseline; gap: 8px; }
+.sem-name input { width: 2.4em; font-family: var(--font-display); font-size: 21px; font-weight: 500; border: 0; border-bottom: 1px dashed var(--line); background: transparent; padding: 0 2px 2px; text-align: center; border-radius: 0; }
+.sem-name input:hover { border-bottom-color: var(--muted); }
+.sem-meta { display: block; font-size: 13px; color: var(--muted); margin-top: 4px; }
+.sem-gpa { display: flex; flex-direction: column; align-items: flex-end; min-width: 104px; }
+.sem-gpa .double { width: 100%; margin-bottom: 8px; }
+.sem-gpa strong { font-family: var(--font-data); font-weight: 500; font-size: 28px; line-height: 1; font-variant-numeric: tabular-nums; }
+.sem-gpa small { font-family: var(--font-data); font-size: 12px; color: var(--muted); margin-top: 6px; }
+.tablewrap { overflow-x: auto; border-top: 1px solid var(--line); }
+table { table-layout: fixed; border-collapse: collapse; width: 100%; min-width: 760px; }
+th { text-align: left; font-size: 12px; font-weight: 500; letter-spacing: 0.01em; color: var(--muted); padding: 10px 8px; background: var(--field); white-space: nowrap; }
+td { padding: 3px 6px; border-top: 1px solid var(--line); vertical-align: middle; }
+th:first-child, td:first-child { padding-left: 16px; width: 40px; }
+th:nth-child(2), td:nth-child(2) { width: 124px; }
+th:nth-child(4), td:nth-child(4) { width: 88px; }
+th:nth-child(5), td:nth-child(5) { width: 104px; }
+th:nth-child(6), td:nth-child(6) { width: 88px; }
+th:nth-child(5), th:nth-child(6) { text-align: right; }
+th:last-child, td:last-child { padding-right: 12px; width: 56px; }
+tr.off td:not(:first-child):not(:last-child) { opacity: .45; }
+tr.check td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+td input[type="text"], td input:not([type]) { width: 100%; height: 34px; border: 0; border-radius: 6px; background: transparent; padding: 0 8px; font-size: 14px; }
+td input:hover { background: var(--field); }
+td input:focus { background: var(--field); }
+td input.code { width: 100px; font-family: var(--font-data); font-size: 13px; }
+td input.name { min-width: 220px; }
+td input.n { width: 64px; text-align: right; font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+td:nth-child(5) input, td:nth-child(6) input { display: block; margin-left: auto; }
+td input.g { width: 56px; font-family: var(--font-data); text-transform: uppercase; }
+td input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; vertical-align: middle; }
+.sem-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 20px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+@media (max-width: 560px) { .sem-foot > span { order: 3; flex-basis: 100%; } }
+.legend-check { display: inline-flex; align-items: center; gap: 8px; }
+.legend-check::before { content: ""; display: inline-block; width: 3px; height: 12px; border-radius: 1px; background: var(--warn); }
+.card.empty { padding: 32px 24px; }
+.card.empty h2 { font-family: var(--font-display); font-size: 20px; font-weight: 500; margin: 0 0 8px; }
+.card.empty p { margin: 0 0 20px; color: var(--muted); max-width: 56ch; font-size: 14px; line-height: 20px; }
+.foot-note { margin: 0; font-size: 13px; line-height: 20px; color: var(--muted); max-width: 82ch; }
+.toast { font-family: var(--font-data); color: var(--muted); font-size: 13px; }
+</style>
+
+
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>CGPA Calculator</h1>
+    <p class="lede">Add your semester result sheets as PDFs or photos. Each semester gets a GPA, and all of them together give your CGPA.</p>
+  </header>
+
+  <div class="top">
+    <section class="card" id="upload" aria-label="Add result sheets">
+      <span class="lbl">Add result sheets</span>
+      <label class="drop" id="drop" for="file">
+        <svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+        <strong>Drop result sheets here</strong>
+        <span>PDF or image, one or several at once. Or tap to choose files.</span>
+        <input class="sr" id="file" type="file" accept="application/pdf,image/*" multiple>
+      </label>
+      <p class="privacy">Files are read inside this browser and never uploaded. Photos and scanned PDFs go through text recognition, which is less exact, so check every row against your sheet. PDFs with selectable text give exact results.</p>
+      <ul class="files" id="files" aria-live="polite"></ul>
+      <details class="scale">
+        <summary>Grade points used when you type a grade</summary>
+        <p>O 10 · A+ 9 · A 8 · B+ 7 · B 6 · C 5 · U / RA / SA / W 0</p>
+      </details>
+    </section>
+
+    <section class="card" id="result" aria-label="Result">
+      <div class="res-head">
+        <span class="lbl">Cumulative GPA</span>
+      </div>
+      <div class="total">
+        <div class="figure">
+          <div class="double"></div>
+          <div class="big" id="cgpa">&ndash;</div>
+        </div>
+        <p class="work" id="cgpa-work"></p>
+      </div>
+      <dl class="facts">
+        <div><dt>Semesters</dt><dd id="f-sems">0</dd></div>
+        <div><dt>Credits counted</dt><dd id="f-credits">0</dd></div>
+        <div><dt>Best semester</dt><dd id="f-best">&ndash;</dd></div>
+      </dl>
+      <div class="chart" id="chart" hidden></div>
+      <div class="row-actions">
+        <button class="btn" id="copy" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="14" height="14" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          Copy summary
+        </button>
+        <span class="toast" id="toast" role="status"></span>
+      </div>
+    </section>
+  </div>
+
+  <div id="semesters"></div>
+  <p class="foot-note">Your sheets and results are saved only in this browser. GPA = sum of (grade point × credit) ÷ sum of credits, and CGPA uses every counted course across semesters. If your college rounds differently, its official figure decides.</p>
+  <div class="row-actions" id="bottom-actions">
+    <button class="btn primary" id="add-sem" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+      Add semester
+    </button>
+    <button class="btn quiet" id="clear" type="button">Clear all</button>
+  </div>
+</div>
+
+<script>
+/* ---------- Grade sheet parser (pure functions) ---------- */
+const GRADE_POINTS = { 'O': 10, 'A+': 9, 'A': 8, 'B+': 7, 'B': 6, 'C': 5, 'U': 0, 'RA': 0, 'SA': 0, 'W': 0, 'AB': 0 };
+const GRADE_RE = /^(O|A\+|A|B\+|B|C|U|RA|SA|W|AB)$/;
+const CODE_RE = /^((?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,10})\s*[-–]\s*(.*)$/;
+
+/* Join text pieces that sit on the same line and almost touch. */
+function mergeRuns(items) {
+  const byY = items.slice().sort((a, b) => a.y - b.y);
+  const lines = [];
+  for (const it of byY) {
+    const ln = lines[lines.length - 1];
+    if (ln && Math.abs(it.y - ln.y) < 2.5) ln.items.push(it);
+    else lines.push({ y: it.y, items: [it] });
+  }
+  const out = [];
+  for (const ln of lines) {
+    ln.items.sort((a, b) => a.x - b.x);
+    let cur = null;
+    for (const it of ln.items) {
+      const gap = cur ? it.x - (cur.x + cur.w) : 0;
+      if (cur && gap < 6) {
+        cur.s = (cur.s + (gap > 1 ? ' ' : '') + it.s).replace(/\s+/g, ' ');
+        cur.w = it.x + it.w - cur.x;
+      } else {
+        if (cur) out.push(cur);
+        cur = { s: it.s, x: it.x, y: it.y, w: it.w };
+      }
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
+/* raw: [{s, x, y, w}] with y measured from the top of the page.
+   Returns {semester, session, courses:[{code,name,gp,grade,credit}]} or null. */
+function parseTextItems(raw) {
+  const items = mergeRuns(
+    raw.map(i => ({ s: String(i.s).trim(), x: i.x, y: i.y, w: i.w || 0 })).filter(i => i.s)
+  );
+  const codeItems = items.filter(i => CODE_RE.test(i.s));
+  if (codeItems.length < 2) return null;
+
+  const xs = codeItems.map(i => i.x).sort((a, b) => a - b);
+  const xCourse = xs[xs.length >> 1];
+  const starts = codeItems.filter(i => Math.abs(i.x - xCourse) < 6).sort((a, b) => a.y - b.y);
+  const firstY = starts[0].y;
+  const lastY = starts[starts.length - 1].y;
+
+  const courses = starts.map(it => ({ y0: it.y, ys: [it.y], text: it.s }));
+
+  // Wrapped course names continue on the next line in the same column.
+  const band = items
+    .filter(i => Math.abs(i.x - xCourse) < 6 && i.y > firstY + 1 && i.y < lastY + 45 && !starts.includes(i))
+    .sort((a, b) => a.y - b.y);
+  for (const it of band) {
+    let owner = null;
+    for (const c of courses) if (c.y0 <= it.y + 1) owner = c;
+    if (owner) { owner.text += ' ' + it.s; owner.ys.push(it.y); }
+  }
+
+  const yMin = firstY - 6;
+  const yMax = Math.max(...courses.map(c => Math.max(...c.ys))) + 6;
+  for (const c of courses) {
+    c.cy = (Math.min(...c.ys) + Math.max(...c.ys)) / 2;
+    c.nums = [];
+    c.grade = null;
+  }
+  const vals = items.filter(i => i.x > xCourse + 100 && i.y >= yMin && i.y <= yMax);
+  for (const v of vals) {
+    let best = null, bd = Infinity;
+    for (const c of courses) {
+      const d = Math.abs(v.y - c.cy);
+      if (d < bd) { bd = d; best = c; }
+    }
+    if (/^\d{1,2}$/.test(v.s)) best.nums.push(v);
+    else if (GRADE_RE.test(v.s)) best.grade = v.s;
+  }
+
+  const rows = courses.map(c => {
+    const m = CODE_RE.exec(c.text.replace(/\s+/g, ' ').trim());
+    c.nums.sort((a, b) => a.x - b.x);
+    let gp = null, credit = null;
+    if (c.nums.length >= 2) {
+      gp = Number(c.nums[0].s);
+      credit = Number(c.nums[c.nums.length - 1].s);
+    } else {
+      if (c.grade && c.grade in GRADE_POINTS) gp = GRADE_POINTS[c.grade];
+      if (c.nums.length === 1) credit = Number(c.nums[0].s);
+    }
+    return { code: m ? m[1] : '', name: m ? m[2].trim() : c.text, gp, grade: c.grade || '', credit };
+  });
+
+  const counts = {};
+  for (const i of items) {
+    const m = /Semester\s*-\s*(\d+)/.exec(i.s);
+    if (m) counts[m[1]] = (counts[m[1]] || 0) + 1;
+  }
+  const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+  let session = '';
+  for (const i of items) {
+    const m = /Examination\s*-\s*([A-Za-z]{3,9}[- ]\d{4})/i.exec(i.s);
+    if (m) { session = m[1].replace(' ', '-'); break; }
+  }
+  return { semester: top ? Number(top[0]) : null, session, courses: rows };
+}
+
+</script>
+<script>
+/* ---------- State ---------- */
+const STORE_KEY = 'cgpa-calculator-v1';
+let uid = 0;
+const nid = () => 'i' + (++uid);
+let state = { semesters: [] };
+
+function mkCourse(c) {
+  return { id: nid(), code: c.code || '', name: c.name || '', grade: c.grade || '', gp: c.gp ?? null, credit: c.credit ?? null, on: c.on !== false };
+}
+function mkSem(num, session, courses) {
+  return { id: nid(), num, session: session || '', courses: (courses || []).map(mkCourse) };
+}
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {}
+}
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s && Array.isArray(s.semesters) && s.semesters.length) { state = { semesters: s.semesters }; return; }
+    }
+  } catch (e) {}
+  state = { semesters: [] };
+}
+
+/* ---------- Maths ---------- */
+const isNum = v => typeof v === 'number' && isFinite(v);
+function semTotals(sem) {
+  let pts = 0, cr = 0, counted = 0;
+  for (const c of sem.courses) {
+    if (!c.on || !isNum(c.gp) || !isNum(c.credit) || c.credit <= 0) continue;
+    pts += c.gp * c.credit; cr += c.credit; counted++;
+  }
+  return { pts, cr, counted, gpa: cr > 0 ? pts / cr : null };
+}
+function allTotals() {
+  let pts = 0, cr = 0;
+  const per = state.semesters.map(s => { const t = semTotals(s); pts += t.pts; cr += t.cr; return t; });
+  return { pts, cr, cgpa: cr > 0 ? pts / cr : null, per };
+}
+const f2 = v => (v == null ? '–' : v.toFixed(2));
+const sorted = () => state.semesters.slice().sort((a, b) => (a.num ?? 99) - (b.num ?? 99));
+
+/* ---------- DOM helpers ---------- */
+const $ = id => document.getElementById(id);
+const ICONS = {
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+};
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('fill', 'none');
+  s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', '1.5');
+  s.setAttribute('stroke-linecap', 'round');
+  s.setAttribute('stroke-linejoin', 'round');
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = ICONS[name] || '';
+  return s;
+}
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids) if (kid != null) e.append(kid);
+  return e;
+}
+
+/* ---------- Rendering ---------- */
+function render() {
+  const host = $('semesters');
+  host.replaceChildren();
+  if (!state.semesters.length) {
+    host.append(el('div', { class: 'card empty' },
+      el('h2', { text: 'No semesters yet' }),
+      el('p', { text: 'Add a result sheet above, or add a semester and type the courses in yourself. Each semester appears here as an editable table.' }),
+      el('button', { class: 'btn primary', type: 'button', onclick: addSem }, icon('plus'), 'Add semester')));
+  }
+  for (const sem of sorted()) host.append(renderSem(sem));
+  $('clear').hidden = !state.semesters.length;
+  updateTotals();
+}
+
+function renderSem(sem) {
+  const gpaEl = el('strong', { 'data-gpa': sem.id });
+  const subEl = el('small', { 'data-sub': sem.id });
+  const numIn = el('input', {
+    type: 'text', inputmode: 'numeric', value: sem.num ?? '', 'aria-label': 'Semester number',
+    oninput: e => { const n = parseInt(e.target.value, 10); sem.num = isNaN(n) ? null : n; save(); updateTotals(); },
+    onchange: () => render(),
+  });
+  const head = el('div', { class: 'sem-head' },
+    el('div', {},
+      el('span', { class: 'sem-name' }, 'Semester', numIn),
+      el('span', { class: 'sem-meta', text: sem.session ? 'Exam session ' + sem.session : 'Add courses below' })),
+    el('div', { class: 'sem-gpa' },
+      el('div', { class: 'double' }), gpaEl, subEl));
+
+  const tbody = el('tbody');
+  const table = el('table', {},
+    el('thead', {}, el('tr', {},
+      el('th', {}, el('span', { class: 'sr', text: 'Counted' })),
+      el('th', { text: 'Code' }), el('th', { text: 'Course' }),
+      el('th', { text: 'Grade' }), el('th', { text: 'Grade point' }), el('th', { text: 'Credit' }),
+      el('th', {}, el('span', { class: 'sr', text: 'Remove' })))),
+    tbody);
+  for (const c of sem.courses) tbody.append(renderRow(sem, c));
+
+  const foot = el('div', { class: 'sem-foot' },
+    el('button', { class: 'btn', type: 'button', onclick: () => { sem.courses.push(mkCourse({})); save(); render(); } }, icon('plus'), 'Add course'),
+    el('span', {}, el('span', { class: 'legend-check', text: 'A bar marks a row missing a grade point or credit.' })),
+    el('button', { class: 'btn quiet', type: 'button', text: 'Remove semester', onclick: () => { state.semesters = state.semesters.filter(s => s.id !== sem.id); save(); render(); } }));
+
+  return el('section', { class: 'sem', 'data-sem': sem.id }, head, el('div', { class: 'tablewrap' }, table), foot);
+}
+
+function renderRow(sem, c) {
+  const tr = el('tr', { 'data-row': c.id });
+  const flag = () => {
+    tr.classList.toggle('off', !c.on);
+    tr.classList.toggle('check', c.on && (!isNum(c.gp) || !isNum(c.credit)));
+  };
+  const numVal = v => { const n = parseFloat(String(v).replace(',', '.')); return isNaN(n) ? null : n; };
+  const gpIn = el('input', { class: 'n', type: 'text', inputmode: 'decimal', value: c.gp ?? '', 'aria-label': 'Grade point',
+    oninput: e => { c.gp = numVal(e.target.value); flag(); save(); updateTotals(); } });
+  const grIn = el('input', { class: 'g', type: 'text', value: c.grade, maxlength: 2, 'aria-label': 'Grade',
+    oninput: e => {
+      c.grade = e.target.value.toUpperCase().trim();
+      if (c.grade in GRADE_POINTS) { c.gp = GRADE_POINTS[c.grade]; gpIn.value = c.gp; }
+      flag(); save(); updateTotals();
+    } });
+  tr.append(
+    el('td', {}, el('input', { type: 'checkbox', checked: c.on, 'aria-label': 'Count this course',
+      onchange: e => { c.on = e.target.checked; flag(); save(); updateTotals(); } })),
+    el('td', {}, el('input', { class: 'code', type: 'text', value: c.code, 'aria-label': 'Course code', oninput: e => { c.code = e.target.value; save(); } })),
+    el('td', {}, el('input', { class: 'name', type: 'text', value: c.name, 'aria-label': 'Course name', oninput: e => { c.name = e.target.value; save(); } })),
+    el('td', {}, grIn),
+    el('td', {}, gpIn),
+    el('td', {}, el('input', { class: 'n', type: 'text', inputmode: 'decimal', value: c.credit ?? '', 'aria-label': 'Credit',
+      oninput: e => { c.credit = numVal(e.target.value); flag(); save(); updateTotals(); } })),
+    el('td', {}, el('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove course', onclick: () => { sem.courses = sem.courses.filter(x => x.id !== c.id); save(); render(); } }, icon('x'))));
+  c.grade = c.grade || '';
+  flag();
+  return tr;
+}
+
+function updateTotals() {
+  const T = allTotals();
+  state.semesters.forEach((s, i) => {
+    const t = T.per[i];
+    const g = document.querySelector('[data-gpa="' + s.id + '"]');
+    const sub = document.querySelector('[data-sub="' + s.id + '"]');
+    if (g) g.textContent = f2(t.gpa);
+    if (sub) sub.textContent = t.cr ? t.pts + ' ÷ ' + t.cr + ' credits' : 'No counted courses';
+  });
+  $('cgpa').textContent = f2(T.cgpa);
+  $('cgpa').classList.toggle('empty', T.cgpa == null);
+  $('cgpa-work').textContent = T.cr ? T.pts + ' credit points ÷ ' + T.cr + ' credits = ' + T.cgpa.toFixed(2) : 'Add a result sheet to see your CGPA.';
+  $('f-sems').textContent = T.per.filter(t => t.cr > 0).length;
+  $('f-credits').textContent = T.cr;
+  const ord = sorted().map(s => ({ s, t: semTotals(s) })).filter(x => x.t.gpa != null);
+  if (ord.length) {
+    const b = ord.reduce((m, x) => (x.t.gpa > m.t.gpa ? x : m));
+    $('f-best').textContent = 'Sem ' + (b.s.num ?? '?') + ' · ' + b.t.gpa.toFixed(2);
+  } else $('f-best').textContent = '–';
+  drawChart(ord, T.cgpa);
+}
+
+function drawChart(ord, cgpa) {
+  const box = $('chart');
+  if (ord.length < 2) { box.hidden = true; box.replaceChildren(); return; }
+  box.hidden = false;
+  const W = 480, H = 190, L = 34, R = 14, Tp = 22, B = 30;
+  const vals = ord.map(x => x.t.gpa).concat([cgpa]);
+  let lo = Math.max(0, Math.floor((Math.min(...vals) - 0.4) * 2) / 2);
+  let hi = Math.min(10, Math.ceil((Math.max(...vals) + 0.4) * 2) / 2);
+  if (hi - lo < 1) { hi = Math.min(10, lo + 1); }
+  const x = i => L + (ord.length === 1 ? 0.5 : i / (ord.length - 1)) * (W - L - R);
+  const y = v => Tp + (1 - (v - lo) / (hi - lo)) * (H - Tp - B);
+  let best = 0;
+  ord.forEach((o, i) => { if (o.t.gpa > ord[best].t.gpa) best = i; });
+  let g = '';
+  const step = (hi - lo) > 3 ? 1 : 0.5;
+  for (let v = lo; v <= hi + 1e-9; v += step) {
+    g += '<line class="ch-axis" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '"/>';
+    g += '<text class="ch-t" x="' + (L - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + v.toFixed(step < 1 ? 1 : 0) + '</text>';
+  }
+  const pts = ord.map((o, i) => x(i) + ',' + y(o.t.gpa));
+  g += '<polygon class="ch-area" points="' + x(0) + ',' + y(lo) + ' ' + pts.join(' ') + ' ' + x(ord.length - 1) + ',' + y(lo) + '"/>';
+  g += '<line class="ch-ref" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(cgpa) + '" y2="' + y(cgpa) + '"/>';
+  g += '<polyline class="ch-line" points="' + pts.join(' ') + '"/>';
+  ord.forEach((o, i) => {
+    g += '<circle class="ch-dot' + (i === best ? ' on' : '') + '" cx="' + x(i) + '" cy="' + y(o.t.gpa) + '" r="' + (i === best ? 4.5 : 3.5) + '"/>';
+    g += '<text class="ch-v' + (i === best ? ' on' : '') + '" x="' + x(i) + '" y="' + (y(o.t.gpa) - 11) + '" text-anchor="middle">' + o.t.gpa.toFixed(2) + '</text>';
+    g += '<text class="ch-t" x="' + x(i) + '" y="' + (H - 8) + '" text-anchor="middle">Sem ' + (o.s.num ?? '?') + '</text>';
+  });
+  box.innerHTML = '<div class="chart-head"><span class="chart-title">GPA by semester</span>' +
+    '<div class="legend"><span><i></i>Semester GPA</span><span class="ref"><i></i>CGPA ' + cgpa.toFixed(2) + '</span></div></div>' +
+    '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="GPA by semester with the CGPA line">' + g + '</svg>';
+}
+
+/* ---------- Actions ---------- */
+function nextNum() {
+  const used = new Set(state.semesters.map(s => s.num));
+  let n = 1; while (used.has(n)) n++; return n;
+}
+function addSem() {
+  state.semesters.push(mkSem(nextNum(), '', [{}, {}, {}]));
+  save(); render();
+}
+$('add-sem').addEventListener('click', addSem);
+
+let clearArmed = false, clearTimer = null;
+$('clear').addEventListener('click', () => {
+  const b = $('clear');
+  if (!clearArmed) {
+    clearArmed = true; b.textContent = 'Click again to clear';
+    clearTimer = setTimeout(() => { clearArmed = false; b.textContent = 'Clear all'; }, 3500);
+    return;
+  }
+  clearTimeout(clearTimer); clearArmed = false; b.textContent = 'Clear all';
+  state = { semesters: [] }; save(); render();
+});
+
+$('copy').addEventListener('click', async () => {
+  const T = allTotals();
+  const lines = sorted().map(s => { const t = semTotals(s); return 'Semester ' + (s.num ?? '?') + ': ' + f2(t.gpa) + ' (' + t.pts + ' / ' + t.cr + ')'; });
+  lines.push('CGPA: ' + f2(T.cgpa) + ' (' + T.pts + ' / ' + T.cr + ')');
+  const text = lines.join('\n');
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
+  if (!ok) {
+    try {
+      const ta = el('textarea', { class: 'sr' }); ta.value = text; document.body.append(ta); ta.select();
+      ok = document.execCommand('copy'); ta.remove();
+    } catch (e) {}
+  }
+  $('toast').textContent = ok ? 'Copied' : 'Copy was blocked. Select the numbers and copy them by hand.';
+  setTimeout(() => { $('toast').textContent = ''; }, 3000);
+});
+
+/* ---------- File reading ---------- */
+const filesList = $('files');
+function fileRow(name) {
+  const st = el('span', { class: 'st' });
+  const note = el('span', { class: 'note' });
+  const li = el('li', {}, el('span', { class: 'fn', text: name }), st, note);
+  filesList.prepend(li);
+  return {
+    busy: t => { li.className = ''; st.replaceChildren(el('span', { class: 'spin' }), t); },
+    ok: (t, n) => { li.className = 'ok'; st.textContent = t; note.textContent = n || ''; },
+    err: t => { li.className = 'err'; st.textContent = 'Could not read'; note.textContent = t; },
+  };
+}
+
+function absorb(parsed, row, how) {
+  const cleaned = parsed.courses.filter(c => c.code || c.name);
+  if (!cleaned.length) throw new Error('No courses were found.');
+  let num = parsed.semester;
+  let replaced = false;
+  if (num == null) num = nextNum();
+  const existing = state.semesters.find(s => s.num === num);
+  const sem = mkSem(num, parsed.session, cleaned);
+  if (existing) { state.semesters[state.semesters.indexOf(existing)] = sem; replaced = true; }
+  else state.semesters.push(sem);
+  const review = sem.courses.filter(c => !isNum(c.gp) || !isNum(c.credit)).length;
+  row.ok('Semester ' + num + ' · ' + sem.courses.length + ' courses',
+    (replaced ? 'Replaced the semester you already had. ' : '') + how + (review ? ' ' + review + ' row(s) need a grade point or credit.' : ''));
+  save(); render();
+}
+
+async function readPdf(file, row) {
+  if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Check your connection and try again.');
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+  let found = 0, lastErr = null;
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const vp = page.getViewport({ scale: 1 });
+    const tc = await page.getTextContent();
+    const raw = tc.items.filter(i => i.str && i.str.trim()).map(i => ({ s: i.str, x: i.transform[4], y: vp.height - i.transform[5], w: i.width }));
+    let parsed = raw.length ? parseTextItems(raw) : null;
+    if (parsed) { absorb(parsed, row, 'Read from the PDF text.'); found++; continue; }
+    // No usable text: render the page and let Claude read it.
+    row.busy('Reading page ' + p + ' as a picture');
+    try {
+      const canvas = document.createElement('canvas');
+      const vp2 = page.getViewport({ scale: 2 });
+      canvas.width = vp2.width; canvas.height = vp2.height;
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp2 }).promise;
+      const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
+      const r = await readImage(blob, t => row.busy(t));
+      absorb(r.parsed, row, r.how); found++;
+    } catch (e) { lastErr = e; }
+  }
+  if (!found) throw lastErr || new Error('No grade table was found in this PDF.');
+}
+
+let tessPromise = null;
+function loadTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!tessPromise) tessPromise = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+    s.onload = () => res(window.Tesseract);
+    s.onerror = () => { tessPromise = null; rej(new Error('The text reader could not be loaded. Check your connection and try again.')); };
+    document.head.append(s);
+  });
+  return tessPromise;
+}
+/* Free, in-browser text recognition. Words are rescaled so the text block is about as wide as an A4 page before parsing. */
+async function readImageWithOcr(blob, onStatus) {
+  const T = await loadTesseract();
+  if (onStatus) onStatus('Reading text in the picture');
+  const worker = await T.createWorker('eng');
+  try {
+    const r = await worker.recognize(blob, {}, { blocks: true });
+    const words = [];
+    for (const b of r.data.blocks || []) for (const p of b.paragraphs) for (const l of p.lines) for (const w of l.words) if (w.text && w.text.trim()) words.push(w);
+    if (words.length < 8) throw new Error('No text was found in the picture. Try a sharper, straighter photo.');
+    const minX = Math.min(...words.map(w => w.bbox.x0)), maxX = Math.max(...words.map(w => w.bbox.x1));
+    const f = 520 / Math.max(1, maxX - minX);
+    const items = words.map(w => ({ s: w.text, x: (w.bbox.x0 - minX) * f, y: (w.bbox.y0 + w.bbox.y1) / 2 * f, w: (w.bbox.x1 - w.bbox.x0) * f }));
+    const parsed = parseTextItems(items);
+    if (!parsed) throw new Error('No grade table was found. Try a straighter, sharper photo, or add the courses by hand.');
+    return parsed;
+  } finally { try { await worker.terminate(); } catch (e) {} }
+}
+
+async function readImage(blob, onStatus) {
+  let sample = null;
+  try { sample = null; } catch (e) {}
+  if (sample) return { parsed: await readImageWithClaude(blob, sample), how: 'Read by Claude from the picture.' };
+  return { parsed: await readImageWithOcr(blob, onStatus), how: 'Read by text recognition. This is less exact than a PDF, so check every row.' };
+}
+
+async function readImageWithClaude(blob, sample) {
+  const prompt = 'This image is a university semester result sheet or grade card. Extract the table of courses. ' +
+    'Reply with only one JSON object, no other text, in this shape: ' +
+    '{"semester": number or null, "session": string or "", "courses": [{"code": string, "name": string, "grade": string, "gradePoint": number or null, "credit": number or null}]}. ' +
+    'Copy codes, names, letter grades, grade points and credits exactly as printed. Use null for anything you cannot read clearly. Do not guess values. Include every course row.';
+  const data = await sample.json(prompt, { images: blob, modelTier: 'default', cache: false });
+  if (!data || !Array.isArray(data.courses)) throw new Error('Claude did not return a course table.');
+  return {
+    semester: isNum(Number(data.semester)) && data.semester != null ? Number(data.semester) : null,
+    session: String(data.session || ''),
+    courses: data.courses.map(c => {
+      const grade = String(c.grade || '').toUpperCase().trim();
+      let gp = isNum(c.gradePoint) ? c.gradePoint : (grade in GRADE_POINTS ? GRADE_POINTS[grade] : null);
+      return { code: String(c.code || ''), name: String(c.name || ''), grade, gp, credit: isNum(c.credit) ? c.credit : null };
+    }),
+  };
+}
+
+async function handleFile(file) {
+  const row = fileRow(file.name);
+  row.busy('Reading');
+  try {
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (isPdf) await readPdf(file, row);
+    else if (file.type.startsWith('image/')) {
+      row.busy('Reading');
+      const r = await readImage(file, t => row.busy(t));
+      absorb(r.parsed, row, r.how);
+    } else throw new Error('Use a PDF or an image file.');
+  } catch (e) {
+    const msg = e && (e.message || (e.code === 'not_granted' ? 'You declined to let Claude read the image.' : e.code ? 'Claude could not read it (' + e.code + ').' : ''));
+    row.err(msg || 'Something went wrong.');
+  }
+}
+async function handleFiles(list) {
+  const arr = Array.from(list).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  for (const f of arr) await handleFile(f);
+}
+$('file').addEventListener('change', e => { handleFiles(e.target.files); e.target.value = ''; });
+const drop = $('drop');
+['dragenter', 'dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => { if (e.dataTransfer && e.dataTransfer.files.length) handleFiles(e.dataTransfer.files); });
+
+/* ---------- Start ---------- */
+load();
+render();
+
+</script>
+
+</body>
+</html>
