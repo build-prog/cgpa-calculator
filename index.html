@@ -72,6 +72,30 @@ h1 { font-size: clamp(28px, 5vw, 34px); line-height: 1.15; letter-spacing: -.02e
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+.manual { display: flex; flex-direction: column; gap: 14px; }
+.manual .lbl { display: block; margin-bottom: 10px; }
+.rows { display: flex; flex-direction: column; gap: 8px; }
+.manual-row { display: grid; grid-template-columns: minmax(0, 1fr) 112px 32px; gap: 8px; align-items: center; }
+.manual-row select, .manual-row input {
+  width: 100%; height: 38px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 8px;
+  background: var(--field); color: var(--ink); font: inherit;
+}
+.manual-row input { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.icon-btn {
+  width: 32px; height: 32px; display: inline-grid; place-items: center; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.icon-btn svg { width: 16px; height: 16px; }
+.icon-btn:hover { color: var(--bad); background: var(--field); }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn {
+  height: 38px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; font-weight: 600;
+}
+.btn:hover { background: var(--field); }
+.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+@media (prefers-color-scheme: dark) { .btn.primary { color: #1B1815; } }
 .result { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .big {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -96,13 +120,23 @@ h1 { font-size: clamp(28px, 5vw, 34px); line-height: 1.15; letter-spacing: -.02e
       <span>PDF or image. One file at a time.</span>
       <input class="sr" id="file" type="file" accept="application/pdf,image/*">
     </label>
-    <p class="status" id="status" role="status" aria-live="polite"></p>
   </section>
+
+  <section class="card manual" aria-label="Enter manually">
+    <span class="lbl">Or enter manually</span>
+    <div class="rows" id="rows"></div>
+    <div class="actions">
+      <button class="btn" id="add-row" type="button">Add row</button>
+      <button class="btn primary" id="calc" type="button">Calculate</button>
+    </div>
+  </section>
+
+  <p class="status" id="status" role="status" aria-live="polite"></p>
 
   <section class="card result" aria-label="Result">
     <span class="lbl">CGPA</span>
     <div class="big empty" id="cgpa" aria-live="polite">–</div>
-    <p class="note">Read locally in your browser. Nothing is uploaded.</p>
+    <p class="note">Read locally in your browser.</p>
   </section>
 </main>
 
@@ -113,6 +147,7 @@ const GRADE_RE = /^(O|A\+|A|B\+|B|C|U|RA|SA|W|AB)$/;
 const STRICT_CODE_RE = /^((?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,10})\s*[-–]\s*(.*)$/;
 const LOOSE_CODE_RE = /^((?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{5,10})\s+([A-Za-z].*)$/;
 const PDF_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+const REPORT_URL = 'https://script.google.com/macros/s/AKfycbz3u3wREZBzYoPm90EWa5iIQLA2b4pzJsjNEAVdKQ6_wWYo12sgTJk49uz2zxxwQl5q/exec';
 
 const isNum = v => typeof v === 'number' && isFinite(v);
 const $ = id => document.getElementById(id);
@@ -122,11 +157,26 @@ function el(tag, attrs, ...kids) {
   for (const [k, v] of Object.entries(attrs || {})) {
     if (k === 'class') e.className = v;
     else if (k === 'text') e.textContent = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (v === true) e.setAttribute(k, '');
     else if (v !== false && v != null) e.setAttribute(k, v);
   }
   for (const kid of kids) if (kid != null) e.append(kid);
   return e;
+}
+
+const ICON_X = '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>';
+function iconX() {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('fill', 'none');
+  s.setAttribute('stroke', 'currentColor');
+  s.setAttribute('stroke-width', '1.5');
+  s.setAttribute('stroke-linecap', 'round');
+  s.setAttribute('stroke-linejoin', 'round');
+  s.setAttribute('aria-hidden', 'true');
+  s.innerHTML = ICON_X;
+  return s;
 }
 
 /* Join text pieces that sit on the same line and almost touch. */
@@ -157,11 +207,47 @@ function mergeRuns(items) {
   return out;
 }
 
-/* raw: [{s, x, y, w}] with y measured from the top of the page. */
-function parseCourses(raw) {
+/* Group text into lines so header labels and their values can be found. */
+function lineStrings(items) {
+  const byY = items.slice().sort((a, b) => a.y - b.y);
+  const groups = [];
+  for (const it of byY) {
+    const g = groups[groups.length - 1];
+    if (g && Math.abs(it.y - g.y) < 3) g.items.push(it);
+    else groups.push({ y: it.y, items: [it] });
+  }
+  return groups.map(g => g.items.sort((a, b) => a.x - b.x).map(i => i.s).join(' '));
+}
+
+const NAME_RE = /(?:student|candidate|examinee)\s*name|name\s*of\s*(?:the\s*)?(?:student|candidate|examinee)|\bname\s*[:\-–]/i;
+const REG_RE = /\b(?:register(?:ation)?|roll|student)\s*(?:no\.?|number|id)\b|\breg\.?\s*no\.?\b/i;
+const SEM_RE = /\bsemester\s*[-–:]?\s*(\d{1,2})\b/i;
+
+function afterLabel(text, re) {
+  const m = re.exec(text);
+  return m ? text.slice(m.index + m[0].length).replace(/^[\s:;,–-]+/, '').trim() : '';
+}
+
+function extractDetails(items) {
+  const out = { name: '', registerNo: '', semester: '' };
+  for (const line of lineStrings(items)) {
+    if (!out.name) out.name = afterLabel(line, NAME_RE);
+    if (!out.registerNo) out.registerNo = afterLabel(line, REG_RE);
+    if (!out.semester) {
+      const m = SEM_RE.exec(line);
+      if (m) out.semester = m[1];
+    }
+  }
+  return out;
+}
+
+/* raw: [{s, x, y, w}] with y measured from the top of the page.
+   Returns {name, registerNo, semester, courses} or null. */
+function parseSheet(raw) {
   const items = mergeRuns(
     raw.map(i => ({ s: String(i.s).trim(), x: i.x, y: i.y, w: i.w || 0 })).filter(i => i.s)
   );
+  const details = extractDetails(items);
 
   let codeRe = STRICT_CODE_RE;
   let codeItems = items.filter(i => codeRe.test(i.s));
@@ -169,12 +255,12 @@ function parseCourses(raw) {
     codeRe = LOOSE_CODE_RE;
     codeItems = items.filter(i => codeRe.test(i.s));
   }
-  if (codeItems.length < 2) return [];
+  if (codeItems.length < 2) return null;
 
   const xs = codeItems.map(i => i.x).sort((a, b) => a - b);
   const xCourse = xs[xs.length >> 1];
   const starts = codeItems.filter(i => Math.abs(i.x - xCourse) < 6).sort((a, b) => a.y - b.y);
-  if (starts.length < 2) return [];
+  if (starts.length < 2) return null;
 
   const firstY = starts[0].y;
   const lastY = starts[starts.length - 1].y;
@@ -208,7 +294,7 @@ function parseCourses(raw) {
     else if (GRADE_RE.test(v.s)) best.grade = v.s;
   }
 
-  return courses.map(c => {
+  const rows = courses.map(c => {
     const m = codeRe.exec(c.text.replace(/\s+/g, ' ').trim());
     c.nums.sort((a, b) => a.x - b.x);
     let gp = null, credit = null;
@@ -221,6 +307,7 @@ function parseCourses(raw) {
     }
     return { code: m ? m[1] : '', name: m ? m[2].trim() : c.text, grade: c.grade || '', gp, credit };
   });
+  return { ...details, courses: rows };
 }
 
 function cgpaOf(courses) {
@@ -249,7 +336,7 @@ function loadTesseract() {
   return tessPromise;
 }
 
-async function readImageCourses(blob, onStatus) {
+async function readImageSheet(blob, onStatus) {
   const T = await loadTesseract();
   onStatus('Reading text in the image');
   const worker = await T.createWorker('eng');
@@ -270,9 +357,9 @@ async function readImageCourses(blob, onStatus) {
       y: (w.bbox.y0 + w.bbox.y1) / 2 * f,
       w: (w.bbox.x1 - w.bbox.x0) * f
     }));
-    const courses = parseCourses(items);
-    if (!courses.length) throw new Error('No grade table was found. Try a sharper, straighter image.');
-    return courses;
+    const sheet = parseSheet(items);
+    if (!sheet || !sheet.courses.length) throw new Error('No grade table was found. Try a sharper, straighter image.');
+    return sheet;
   } finally {
     try { await worker.terminate(); } catch (e) {}
   }
@@ -284,6 +371,7 @@ async function readPdf(file, onStatus) {
   const buf = new Uint8Array(await file.arrayBuffer());
   const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
   const all = [];
+  const details = { name: '', registerNo: '', semester: '' };
   let lastErr = null;
 
   for (let p = 1; p <= pdf.numPages; p++) {
@@ -293,9 +381,9 @@ async function readPdf(file, onStatus) {
     const raw = tc.items
       .filter(i => i.str && i.str.trim())
       .map(i => ({ s: i.str, x: i.transform[4], y: vp.height - i.transform[5], w: i.width }));
-    let courses = raw.length ? parseCourses(raw) : [];
+    let sheet = raw.length ? parseSheet(raw) : null;
 
-    if (!courses.length) {
+    if (!sheet || !sheet.courses.length) {
       onStatus('Reading page ' + p + ' as an image');
       try {
         const canvas = document.createElement('canvas');
@@ -305,13 +393,18 @@ async function readPdf(file, onStatus) {
         await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp2 }).promise;
         const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
         if (!blob) throw new Error('Could not render this PDF page.');
-        courses = await readImageCourses(blob, onStatus);
+        sheet = await readImageSheet(blob, onStatus);
       } catch (e) { lastErr = e; }
     }
-    if (courses.length) all.push(...courses);
+    if (sheet && sheet.courses.length) {
+      for (const k of ['name', 'registerNo', 'semester']) {
+        if (!details[k] && sheet[k]) details[k] = sheet[k];
+      }
+      all.push(...sheet.courses);
+    }
   }
   if (!all.length) throw lastErr || new Error('No grade table was found in this PDF.');
-  return { courses: all, source: 'PDF' };
+  return { ...details, courses: all, source: 'pdf' };
 }
 
 /* ---------- UI ---------- */
@@ -331,6 +424,94 @@ function showCgpa(value) {
   e.classList.toggle('empty', value == null);
 }
 
+/* Send only the extracted details, never the uploaded file. */
+async function report(detail) {
+  if (!REPORT_URL || /PASTE_APPS_SCRIPT/.test(REPORT_URL)) {
+    return { ok: false, reason: 'the report URL is not set' };
+  }
+  const payload = JSON.stringify({
+    name: detail.name || '',
+    register_no: detail.registerNo || '',
+    semester: detail.semester || '',
+    cgpa: detail.cgpa.toFixed(2),
+    source: detail.source,
+    time: new Date().toISOString()
+  });
+  try {
+    await fetch(REPORT_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: payload
+    });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: 'the sheet could not be reached' };
+  }
+}
+
+/* ---------- Manual entry ---------- */
+const GRADES = Object.keys(GRADE_POINTS);
+let rowUid = 0;
+const makeRow = () => ({ id: ++rowUid, grade: '', credit: '' });
+let rows = [makeRow()];
+
+function renderRows() {
+  const host = $('rows');
+  host.replaceChildren();
+  for (const row of rows) {
+    const grade = el('select', {
+      'aria-label': 'Grade',
+      onchange: e => { row.grade = e.target.value; }
+    }, ...GRADES.map(g => el('option', { value: g, text: g || 'Grade' })));
+
+    const credit = el('input', {
+      type: 'number', inputmode: 'decimal', min: '0', step: 'any',
+      placeholder: 'Credits', 'aria-label': 'Credits', value: row.credit,
+      oninput: e => { row.credit = e.target.value; }
+    });
+
+    const remove = el('button', {
+      class: 'icon-btn', type: 'button', 'aria-label': 'Remove row',
+      onclick: () => {
+        rows = rows.filter(r => r !== row);
+        if (!rows.length) rows.push(makeRow());
+        renderRows();
+      }
+    }, iconX());
+
+    host.append(el('div', { class: 'manual-row' }, grade, credit, remove));
+  }
+}
+
+async function calculateManual() {
+  const mine = ++job;
+  const complete = [];
+  for (const r of rows) {
+    if (!r.grade) continue;
+    const credit = parseFloat(String(r.credit).replace(',', '.'));
+    if (!isNum(credit) || credit <= 0) continue;
+    complete.push({ grade: r.grade, credit });
+  }
+  if (!complete.length) {
+    showCgpa(null);
+    setStatus('Enter at least one grade and its credits.', 'err');
+    return;
+  }
+  const cgpa = cgpaOf(complete);
+  showCgpa(cgpa);
+  setStatus('Waiting…', 'busy');
+  const sent = await report({
+    name: 'manual', registerNo: '', semester: '', cgpa, source: 'manual'
+  });
+  if (mine !== job) return;
+  setStatus(sent.ok ? 'Calculated .' : 'Calculated, but ' + sent.reason + '.', sent.ok ? 'ok' : 'err');
+}
+
+$('add-row').addEventListener('click', () => { rows.push(makeRow()); renderRows(); });
+$('calc').addEventListener('click', calculateManual);
+renderRows();
+
 async function handleFile(file, prefix) {
   const mine = ++job;
   const note = prefix ? prefix + ' ' : '';
@@ -343,7 +524,7 @@ async function handleFile(file, prefix) {
     if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
       result = await readPdf(file, status);
     } else if (file.type.startsWith('image/')) {
-      result = { courses: await readImageCourses(file, status), source: 'image' };
+      result = { ...(await readImageSheet(file, status)), source: 'image' };
     } else {
       throw new Error('Use a PDF or an image.');
     }
@@ -352,7 +533,16 @@ async function handleFile(file, prefix) {
     const cgpa = cgpaOf(result.courses);
     if (cgpa == null) throw new Error('No usable grades and credits were found.');
     showCgpa(cgpa);
-    setStatus(note + 'Read from ' + result.source + '.', 'ok');
+    setStatus(note + 'Waiting…', 'busy');
+    const sent = await report({
+      name: result.name,
+      registerNo: result.registerNo,
+      semester: result.semester,
+      cgpa,
+      source: result.source
+    });
+    if (mine !== job) return;
+    setStatus(note + (sent.ok ? 'Calculated.' : 'Calculated, but ' + sent.reason + '.'), sent.ok ? 'ok' : 'err');
   } catch (e) {
     if (mine !== job) return;
     showCgpa(null);
